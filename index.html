@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>WebM → MP4 Converter (FFmpeg)</title>
+<style>
+  body   { font-family: system-ui, sans-serif; max-width: 600px; margin: 40px auto; padding: 20px; }
+  button { padding: 10px 20px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  #status { margin-top: 15px; white-space: pre-wrap; color: #333; }
+  #progress { margin-top: 10px; height: 8px; background: #eee; border-radius: 4px; overflow: hidden; }
+  #bar { height: 100%; width: 0%; background: #3b82f6; transition: width .2s; }
+</style>
+</head>
+<body>
+
+<h2>WebM → MP4 Converter</h2>
+<input type="file" id="fileInput" accept=".webm,video/webm">
+<button id="convertBtn">Convert & Download</button>
+
+<div id="status">Ready</div>
+<div id="progress"><div id="bar"></div></div>
+
+<script src="https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js"></script>
+<script src="https://unpkg.com/@ffmpeg/util@0.12.1/dist/umd/index.js"></script>
+<script>
+const { FFmpeg } = FFmpegWASM;
+const { fetchFile } = FFmpegUtil;
+
+let ffmpeg = null;
+const statusEl   = document.getElementById('status');
+const fileInput  = document.getElementById('fileInput');
+const convertBtn = document.getElementById('convertBtn');
+const bar        = document.getElementById('bar');
+
+async function getFFmpeg() {
+  if (ffmpeg) return ffmpeg;
+  statusEl.textContent = 'Loading FFmpeg core (~30 MB, पहली बार)...';
+  ffmpeg = new FFmpeg();
+  ffmpeg.on('log', ({ message }) => console.log(message));
+  ffmpeg.on('progress', ({ progress }) => {
+    const pct = Math.min(100, Math.max(0, progress * 100));
+    bar.style.width = pct + '%';
+    statusEl.textContent = `Converting... ${pct.toFixed(1)}%`;
+  });
+  await ffmpeg.load({
+    coreURL: 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.js',
+    wasmURL: 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.wasm',
+  });
+  return ffmpeg;
+}
+
+convertBtn.addEventListener('click', async () => {
+  const file = fileInput.files[0];
+  if (!file) { statusEl.textContent = 'कृपया पहले एक WebM फ़ाइल चुनें।'; return; }
+
+  convertBtn.disabled = true;
+  bar.style.width = '0%';
+
+  try {
+    const ff = await getFFmpeg();
+
+    statusEl.textContent = 'Reading file...';
+    await ff.writeFile('input.webm', await fetchFile(file));
+
+    statusEl.textContent = 'Converting...';
+    await ff.exec([
+      '-i', 'input.webm',
+      '-c:v', 'libx264',
+      '-preset', 'fast',
+      '-crf', '23',
+      '-c:a', 'aac',
+      '-b:a', '128k',
+      '-movflags', '+faststart',
+      'output.mp4'
+    ]);
+
+    const data = await ff.readFile('output.mp4');
+    const blob = new Blob([data], { type: 'video/mp4' });
+    const url  = URL.createObjectURL(blob);
+
+    const a = document.createElement('a');
+    a.href     = url;
+    a.download = file.name.replace(/\.webm$/i, '') + '.mp4';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    bar.style.width = '100%';
+    statusEl.textContent = '✅ Done! MP4 डाउनलोड हो गया।';
+  } catch (err) {
+    console.error(err);
+    statusEl.textContent = '❌ Error: ' + err.message;
+  } finally {
+    convertBtn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
